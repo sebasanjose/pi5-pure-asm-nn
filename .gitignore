@@ -1,0 +1,10 @@
+build/
+*.o
+*.a
+bench_l1_u
+bench_l2_v
+*_qemu
+__pycache__/
+*.pyc
+*.log
+.DS_Store
