@@ -181,8 +181,10 @@ python3 compilers/compile_l2_v_aarch64.py models/l2_v1a/model_l2_v.json v1a.s ci
     └── 01..04 *.png             diagrams of the four core ideas
 ```
 
-The diagrams in `social/` illustrate the techniques; their headline numbers come from the earlier Q1b/R1a
-milestones (77.90% / 86.63%). The current records are the U1b / V1a numbers in the tables above.
+The diagrams in `social/` illustrate the four core ideas with the current verified U1b / V1a records
+(80.32% at 25,290 FPS in 63.88 KiB L1i; 89.26% at 9,462 FPS in 460.63 KiB L2). Diagrams 02 and 03 also
+show earlier SWAR-4 and sparsity milestones (Exp C → L1b, L1b → M1b), and diagram 04 keeps the naive
+prune-while-quantizing baseline (P1b, 73.90%) for comparison.
 
 ## Notes and limitations
 
