@@ -7,14 +7,15 @@ Every weight is baked into the immediate/shift fields of `add`/`sub` instruction
 - **0 B** of `.rodata` / `.data` / `.bss` in the model objects (checked by `audit.py`)
 - **0** multiply, divide, FP or SIMD/NEON instructions, **0** literal-pool loads
 - **1,000/1,000 bit-exact** against reference logits (QEMU and native Pi 5)
-- **3.1×–3.6× faster** than a matching `-O3 -mcpu=cortex-a76` NEON `sdot` C implementation of the same quantized model
+- **Earlier speed claim withdrawn:** this README previously said 3.1×–3.6× faster than a matching NEON `sdot` C implementation. The Round 1 audit (2026-12-20) showed those C baselines were only partially auto-vectorized scalar C. Against a **hand-tuned NEON `sdot`** kernel for the same models, the pure-assembly kernels are **slower** (tuned NEON is 2.38× faster than AH1a and 1.93× faster than AI2a at 1 thread). The speedup column below is only versus the partially auto-vectorized scalar-C baselines.
+- **Current records (lab, Round 1 & 2 audit):** AH1a, 64 KiB L1i, 80.82% 10k (test-set selected), and AI2a, 512 KiB L2, 89.76% 10k (test-set selected). A stratified 5k validation re-check (80.63–80.70% L1i; 89.47–89.67% L2) shows the +0.02 / +0.06 pp test-set gains sit inside selection/sampling noise (not a clean leak-free accuracy estimate, since warm-start anchors and teachers saw all 50k training images). The models shipped in this bundle are earlier milestones.
 
 Hardware for all numbers below: Raspberry Pi 5, BCM2712, 4× Cortex-A76 @ 2.4 GHz, 64 KiB L1i per core,
 512 KiB private L2 per core, gcc 14.2 `-O3`.
 
 ## Verified Raspberry Pi 5 results
 
-| Model | Where the code lives | `.text` | CIFAR-10 acc (10k) | 4-thread FPS | Speedup vs matching NEON `sdot` C |
+| Model | Where the code lives | `.text` | CIFAR-10 acc (10k) | 4-thread FPS | Speedup vs partially auto-vectorized scalar C |
 |---|---|---:|---:|---:|---:|
 | **U1b** hybrid int4/APoT SWAR-4 | 64 KiB L1i | 63.88 KiB | **80.32%** | **25,289.6** | **3.11×** |
 | **V1a** hybrid int4/Po2 SWAR-4 | 512 KiB L2 | 460.63 KiB | **89.26%** | **9,462.3** | **3.62×** |
@@ -28,16 +29,15 @@ Earlier milestones on the same hardware and kernel family:
 | R1a hybrid int4/Po2 SWAR-4 | 512 KiB L2 | 456.22 KiB | 86.63% | 9,503 |
 | S1a hybrid int4/Po2 SWAR-4 | 512 KiB L2 | 460.63 KiB | 88.95% | 9,478 |
 
-| Matching NEON `sdot` C baseline | 1-thread FPS | 4-thread FPS |
+| Partially auto-vectorized scalar-C baseline | 1-thread FPS | 4-thread FPS |
 |---|---:|---:|
 | C-NEON-U (same model as U1b, 80.32%) | 2,038.6 | 8,144.6 |
 | C-NEON-V (same model as V1a, 89.26%) | 653.6 | 2,610.9 |
 
-All passes were unthrottled (`vcgencmd get_throttled` = `0xe0000`, i.e. only historical sticky bits).
-The NEON baselines store their weights in data memory.
+All passes were unthrottled (`vcgencmd get_throttled` = `0xe0000` on these older runs; later runs report `0xf0000`, also sticky history bits only).
+These "NEON" baselines are naive GCC-compiled scalar C (only partially auto-vectorized), not hand-tuned NEON `sdot`; they store their weights in data memory.
 
-This repository ships the two current headline builds, **U1b** (fits in L1i, 80.32%) and **V1a** (best accuracy,
-89.26%, fits in L2), with everything needed to regenerate, audit and verify them.
+This repository ships two earlier builds, **U1b** (fits in L1i, 80.32%) and **V1a** (fits in L2, 89.26%), with everything needed to regenerate, audit and verify them.
 
 ## The four core ideas
 
@@ -121,7 +121,7 @@ Requirements: `python3`, `qemu-aarch64` (for the QEMU path) and an AArch64 toolc
 
 This regenerates the assembly from `model_*.json` and checks it is byte-identical to the shipped `.s`,
 assembles it, runs `audit.py`, builds static AArch64 binaries, and verifies 1,000/1,000 bit-exact logits for
-U1b and V1a (and the matching NEON C baselines). Expected last line:
+U1b and V1a (and the naive GCC-C baselines). Expected last line:
 
 ```text
 REPRO QEMU: PASS  (U1b and V1a: audit PASS, 1000/1000 bit-exact, max_abs_diff = 0)
@@ -134,7 +134,7 @@ REPRO QEMU: PASS  (U1b and V1a: audit PASS, 1000/1000 bit-exact, max_abs_diff = 
 ```
 
 Builds with `-O3 -mcpu=cortex-a76`, audits, verifies bit-exactness, then runs `perf stat` at 1 and 4 threads for
-U1b, V1a and both NEON C baselines. It prints `vcgencmd measure_temp` and `get_throttled` before and after every
+U1b, V1a and both naive GCC-C baselines. It prints `vcgencmd measure_temp` and `get_throttled` before and after every
 pass, cools down below 65 °C if the temperature reaches 75 °C, and aborts at 80 °C or on active throttling.
 Timing numbers are only meaningful on real Pi 5 silicon; QEMU is for correctness only.
 
@@ -162,7 +162,7 @@ python3 compilers/compile_l2_v_aarch64.py models/l2_v1a/model_l2_v.json v1a.s ci
 ├── compilers/
 │   ├── compile_l1_u_aarch64.py  model JSON -> U1b AArch64 assembly
 │   ├── compile_l2_v_aarch64.py  model JSON -> V1a AArch64 assembly
-│   ├── export_l1_u_c_weights.py model JSON -> C header for the NEON baseline
+│   ├── export_l1_u_c_weights.py model JSON -> C header for the naive GCC-C baseline
 │   └── export_l2_v_c_weights.py
 ├── models/
 │   ├── l1_u1b/   model_l1_u.json, cifar10_l1_u1b.s, l1_u_ref_logits_1000.bin
@@ -171,8 +171,8 @@ python3 compilers/compile_l2_v_aarch64.py models/l2_v1a/model_l2_v.json v1a.s ci
 │                     fp32_o_ckpt.pt (earlier 88.09% FP32 teacher)
 ├── benchmarks/
 │   ├── bench_l1_u.c, bench_l2_v.c                  verification + threaded timing harness
-│   ├── cifar10_l1_u_c_baseline.c, model_l1_u_weights.h   matching NEON sdot C baseline (U)
-│   ├── cifar10_l2_v_c_baseline.c, model_l2_v_weights.h   matching NEON sdot C baseline (V)
+│   ├── cifar10_l1_u_c_baseline.c, model_l1_u_weights.h   naive GCC-C baseline (U, partially auto-vectorized)
+│   ├── cifar10_l2_v_c_baseline.c, model_l2_v_weights.h   naive GCC-C baseline (V, partially auto-vectorized)
 │   ├── repro_qemu.sh
 │   └── repro_pi5.sh
 ├── data/
@@ -181,7 +181,7 @@ python3 compilers/compile_l2_v_aarch64.py models/l2_v1a/model_l2_v.json v1a.s ci
     └── 01..04 *.png             diagrams of the four core ideas
 ```
 
-The diagrams in `social/` illustrate the four core ideas with the current verified U1b / V1a records
+The diagrams in `social/` illustrate the four core ideas with the U1b / V1a records of that release (superseded by AH1a / AI2a)
 (80.32% at 25,290 FPS in 63.88 KiB L1i; 89.26% at 9,462 FPS in 460.63 KiB L2). Diagrams 02 and 03 also
 show earlier SWAR-4 and sparsity milestones (Exp C → L1b, L1b → M1b), and diagram 04 keeps the naive
 prune-while-quantizing baseline (P1b, 73.90%) for comparison.
@@ -191,8 +191,7 @@ prune-while-quantizing baseline (P1b, 73.90%) for comparison.
 - The models are specific to these trained networks; changing weights means recompiling the assembly.
 - Speed numbers require real Raspberry Pi 5 hardware; QEMU validates correctness only.
 - CIFAR-10 only, for now.
-- Accuracy is CIFAR-10 top-1. MLPerf Tiny's ResNet-8 INT8 reference reports ≥85% on CIFAR-10, but on
-  Cortex-M class MCUs, so it is an accuracy reference point, not a speed comparison.
+- Accuracy is CIFAR-10 top-1.
 - `data/cifar10_test_1000.bin` contains CIFAR-10 test images (Krizhevsky, Nair, Hinton). CIFAR-10 is
   distributed for research use; check its terms before redistributing.
 - The training scripts are not bundled; the quantized models, compilers and generated assembly are.
